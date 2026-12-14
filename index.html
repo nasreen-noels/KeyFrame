@@ -112,9 +112,15 @@ function card(x){
   }
   if(me&&x.uid===me){
     const remove=el('button',{textContent:'Delete post'});
+    let confirming=false;
     remove.onclick=async()=>{
-      if(!window.confirm('Delete this post permanently? This cannot be undone.'))return;
+      if(!confirming){
+        confirming=true;
+        remove.textContent='Confirm permanent deletion';
+        return;
+      }
       remove.disabled=true;
+      remove.textContent='Deleting…';
       try{
         const d=mine();
         d.posts=(d.posts||[]).filter(p=>p.id!==x.id);
@@ -128,6 +134,7 @@ function card(x){
         console.error('Could not delete post:',error);
         remove.disabled=false;
         remove.textContent='Couldn’t delete — try again';
+        say('Could not delete post: '+(error.message||'Please try again.'));
       }
     };
     a.append(remove);
