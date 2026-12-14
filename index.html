@@ -143,13 +143,12 @@ async function loadPeople(){
 }
 
 async function ensurePerson(user){
-  const {data,error}=await supabaseClient.from('people').select('id').eq('id',user.id).maybeSingle();
+  const displayName=user.user_metadata?.display_name||user.email?.split('@')[0]||'An editor';
+  const {error}=await supabaseClient.from('people').upsert(
+    {id:user.id,data:{posts:[],reviews:{},displayName}},
+    {onConflict:'id',ignoreDuplicates:true}
+  );
   if(error)throw error;
-  if(!data){
-    const displayName=user.user_metadata?.display_name||user.email?.split('@')[0]||'An editor';
-    const {error:insertError}=await supabaseClient.from('people').insert({id:user.id,data:{posts:[],reviews:{},displayName}});
-    if(insertError)throw insertError;
-  }
 }
 
 async function handleSession(session){
