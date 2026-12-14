@@ -29,7 +29,8 @@ video{width:100%;max-height:70vh;border-radius:8px;background:#000}a{color:var(-
 <section class="panel" id="authpanel">
   <h2>Sign in to Keyframe</h2>
   <p class="soft">Use your Keyframe account to post edits and review other editors.</p>
-  <input id="displayName" maxlength="40" placeholder="Display name (for new accounts only)" aria-label="Display name">
+  <input id="username" maxlength="20" autocapitalize="none" autocomplete="username" placeholder="Username (3–20 letters, numbers, underscores)" aria-label="Username">
+  <p class="soft">New accounts choose a permanent, unique username. Existing accounts can claim one after signing in.</p>
   <input id="email" type="email" autocomplete="email" placeholder="Email address" aria-label="Email address">
   <input id="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
   <div class="row"><button class="go" id="signin">Sign in</button><button id="signup">Create account</button></div>
@@ -37,6 +38,13 @@ video{width:100%;max-height:70vh;border-radius:8px;background:#000}a{color:var(-
 </section>
 <section class="panel" id="signedin" hidden>
   <div class="row"><p id="whoami" class="soft">Signed in</p><button id="signout">Sign out</button></div>
+</section>
+<section class="panel" id="usernameSetup" hidden>
+  <h2>Choose your username</h2>
+  <p class="soft">Your username must be unique and cannot be changed later. Use 3–20 lowercase letters, numbers, or underscores.</p>
+  <input id="claimUsername" maxlength="20" autocapitalize="none" autocomplete="username" placeholder="Choose a permanent username" aria-label="Choose a permanent username">
+  <button class="go" id="claimUsernameBtn">Claim username</button>
+  <p class="soft" id="usernameMsg" role="status"></p>
 </section>
 <details id="compose"><summary>Post an edit</summary>
 <input id="title" maxlength="80" placeholder="Title" aria-label="Title">
@@ -167,20 +175,26 @@ function render(){
 }
 
 async function loadPeople(){
-  const {data,error}=await supabaseClient.from('people').select('id,data');
+  const {data,error}=await supabaseClient.from('people').select('id,data,username');
   if(error)throw error;
   people=data||[];
   names={};
-  for(const p of people)names[p.id]={name:p.data?.displayName||'An editor'};
+  for(const p of people)names[p.id]={name:p.username?'@'+p.username:(p.data?.displayName||'An editor')};
   render();
 }
 
 async function ensurePerson(user){
   const displayName=user.user_metadata?.display_name||user.email?.split('@')[0]||'An editor';
-  const {error}=await supabaseClient.from('people').upsert(
-    {id:user.id,data:{posts:[],reviews:{},displayName}},
-    {onConflict:'id',ignoreDuplicates:true}
-  );
+  const requestedUsername=String(user.user_metadata?.username||'').toLowerCase();
+  const username=/^[a-z0-9_]{3,20}$/.test(requestedUsername)?requestedUsername:null;
+  const row={id:user.id,data:{posts:[],reviews:{},displayName},username};
+  let {error}=await supabaseClient.from('people').upsert(row,{onConflict:'id',ignoreDuplicates:true});
+  // If a username was claimed by someone else while this account was awaiting email confirmation,
+  // create the profile without it so the user can claim another available username after signing in.
+  if(error&&error.code==='23505'&&username){
+    const retry=await supabaseClient.from('people').upsert({...row,username:null},{onConflict:'id',ignoreDuplicates:true});
+    error=retry.error;
+  }
   if(error)throw error;
 }
 
@@ -197,20 +211,25 @@ async function handleSession(session){
   try{
     await ensurePerson(currentUser);
     await loadPeople();
+    const profile=people.find(p=>p.id===me);
+    const hasUsername=!!profile?.username;
+    $('usernameSetup').hidden=hasUsername;
+    $('whoami').textContent=hasUsername?'Signed in as @'+profile.username:'Signed in · username needed';
     feedChannel=supabaseClient.channel('keyframe-people-feed').on('postgres_changes',{event:'*',schema:'public',table:'people'},()=>loadPeople().catch(console.error)).subscribe();
-    say('Signed in. You can post and review edits.');
+    say(hasUsername?'Signed in. You can post and review edits.':'Choose a permanent username to finish setting up your account.');
   }catch(error){console.error(error);say('Could not load Keyframe data: '+error.message)}
 }
 
 $('signup').onclick=async()=>{
-  const email=$('email').value.trim(),password=$('password').value,displayName=$('displayName').value.trim();
+  const email=$('email').value.trim(),password=$('password').value,username=$('username').value.trim().toLowerCase();
   if(!email||!password)return $('authmsg').textContent='Enter your email and password.';
+  if(!/^[a-z0-9_]{3,20}$/.test(username))return $('authmsg').textContent='Choose a username with 3–20 letters, numbers, or underscores.';
   $('signup').disabled=true;
   try{
-    const {data,error}=await supabaseClient.auth.signUp({email,password,options:{data:{display_name:displayName||email.split('@')[0]}}});
+    const {data,error}=await supabaseClient.auth.signUp({email,password,options:{data:{username}}});
     if(error)throw error;
     if(data.session){await handleSession(data.session);$('authmsg').textContent='Account created.'}
-    else $('authmsg').textContent='Check your email to confirm your account, then sign in.';
+    else $('authmsg').textContent='Check your email to confirm your account, then sign in. Your username will be checked when your profile is created.';
   }catch(error){$('authmsg').textContent=error.message}
   $('signup').disabled=false;
 };
@@ -223,6 +242,34 @@ $('signin').onclick=async()=>{
   $('signin').disabled=false;
 };
 $('signout').onclick=async()=>{const {error}=await supabaseClient.auth.signOut();if(error)say('Could not sign out: '+error.message)};
+$('claimUsernameBtn').onclick=async()=>{
+  const username=$('claimUsername').value.trim().toLowerCase();
+  if(!/^[a-z0-9_]{3,20}$/.test(username)){
+    $('usernameMsg').textContent='Use 3–20 lowercase letters, numbers, or underscores.';
+    return;
+  }
+  $('claimUsernameBtn').disabled=true;
+  $('usernameMsg').textContent='Checking username…';
+  try{
+    const {data,error}=await supabaseClient.from('people').update({username}).eq('id',me).is('username',null).select('username');
+    if(error)throw error;
+    await loadPeople();
+    const profile=people.find(p=>p.id===me);
+    if(profile?.username){
+      $('usernameSetup').hidden=true;
+      $('whoami').textContent='Signed in as @'+profile.username;
+      $('usernameMsg').textContent='';
+      say('Username @'+profile.username+' saved permanently. Welcome to Keyframe!');
+    }else{
+      $('usernameMsg').textContent='This account already has a username. Sign out and back in to refresh.';
+    }
+  }catch(error){
+    console.error('Could not claim username:',error);
+    $('usernameMsg').textContent=error.code==='23505'?'That username is already taken. Try another one.':(error.message||'Could not save username. Please try again.');
+  }
+  $('claimUsernameBtn').disabled=false;
+};
+
 
 async function uploadVideo(file){
   const {data:{session},error:sessionError}=await supabaseClient.auth.getSession();
