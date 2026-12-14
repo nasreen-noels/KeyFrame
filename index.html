@@ -110,6 +110,28 @@ function card(x){
     K.forEach((k,i)=>{const dot=el('i');dot.style.left=(x.avg[i]-1)*25+'%';a.append(el('div',{className:'track'},k,el('div',{className:'bar'},dot),x.avg[i].toFixed(1)))});
     x.rs.forEach(r=>a.append(el('p',{className:'notes soft',textContent:'“'+r.note+'”'})));
   }
+  if(me&&x.uid===me){
+    const remove=el('button',{textContent:'Delete post'});
+    remove.onclick=async()=>{
+      if(!window.confirm('Delete this post permanently? This cannot be undone.'))return;
+      remove.disabled=true;
+      try{
+        const d=mine();
+        d.posts=(d.posts||[]).filter(p=>p.id!==x.id);
+        await save(d);
+        if(x.asset&&!/^[a-f0-9]{32}$/i.test(x.asset)){
+          const {error}=await supabaseClient.storage.from(BUCKET_NAME).remove([x.asset]);
+          if(error){console.error('Post deleted, but video cleanup failed:',error);say('Post deleted. Its uploaded video could not be removed from storage.')}
+          else say('Post deleted.');
+        }else say('Post deleted.');
+      }catch(error){
+        console.error('Could not delete post:',error);
+        remove.disabled=false;
+        remove.textContent='Couldn’t delete — try again';
+      }
+    };
+    a.append(remove);
+  }
   if(me&&x.uid!==me&&x.reviewsEnabled!==false){
     const old=mine().reviews?.[x.key];
     const sels=K.map((k,i)=>{const s=el('select',{},...[1,2,3,4,5].map(n=>el('option',{textContent:n})));s.value=old?.s[i]||3;return s});
