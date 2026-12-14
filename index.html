@@ -147,7 +147,7 @@ function card(x){
     };
     a.append(remove);
   }
-  if(me&&x.uid!==me&&x.reviewsEnabled!==false){
+  if(me&&people.find(p=>p.id===me)?.username&&x.uid!==me&&x.reviewsEnabled!==false){
     const old=mine().reviews?.[x.key];
     const sels=K.map((k,i)=>{const s=el('select',{},...[1,2,3,4,5].map(n=>el('option',{textContent:n})));s.value=old?.s[i]||3;return s});
     const note=el('textarea',{rows:2,maxLength:500,value:old?.note||'',placeholder:'One thing that works and one to try next'});
@@ -206,7 +206,7 @@ async function handleSession(session){
   currentUser=nextUser;me=nextId;
   $('authpanel').hidden=!!me;
   $('signedin').hidden=!me;
-  if(!me){people=[];names={};$('feed').replaceChildren();$('tabs').replaceChildren();say('Sign in to view the Keyframe community feed.');return}
+  if(!me){people=[];names={};$('usernameSetup').hidden=true;$('feed').replaceChildren();$('tabs').replaceChildren();say('Sign in to view the Keyframe community feed.');return}
   $('whoami').textContent='Signed in as '+(currentUser.email||'Keyframe editor');
   try{
     await ensurePerson(currentUser);
@@ -301,6 +301,7 @@ async function uploadVideo(file){
 
 $('post').onclick=async()=>{
   if(!me)return say('Sign in to post an edit.');
+  if(!people.find(p=>p.id===me)?.username)return say('Choose your permanent username before posting an edit.');
   const title=$('title').value.trim(),notes=$('notes').value.trim(),link=$('link').value.trim(),f=$('file').files[0];
   if(!title||notes.length<10)return say('Add a title and a breakdown of 10 characters or more.');
   if(!f&&!link)return say('Add an HTTPS link or upload a video.');
