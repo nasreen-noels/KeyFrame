@@ -44,6 +44,8 @@ video{width:100%;max-height:70vh;border-radius:8px;background:#000}a{color:var(-
 <input id="link" type="url" placeholder="Optional link to the edit (https://…)" aria-label="Link">
 <label class="soft" id="filewrap">Optional video upload (MP4/WebM, under 30 MB)<input id="file" type="file" accept="video/mp4,video/webm"></label>
 <p class="soft">You can submit a link, a video, or both.</p>
+<label class="soft"><input id="reviewOpt" type="checkbox" checked style="width:auto"> Accept reviews on this edit (leave unchecked to share for fun)</label>
+<p class="soft">This choice is permanent for this post.</p>
 <textarea id="notes" rows="4" maxlength="1500" placeholder="Breakdown: what did you do, what was hard, what do you want feedback on? (80 characters or more)" aria-label="Breakdown"></textarea>
 <button class="go" id="post">Post edit</button></details>
 <p id="msg" role="status">Connect your Supabase project to load Keyframe.</p>
@@ -74,7 +76,7 @@ const save=async d=>{
 function collect(){
   return people.flatMap(p=>(p.data.posts||[]).map(post=>{
     const key=p.id+':'+post.id;
-    const rs=people.filter(q=>q.id!==p.id).map(q=>q.data.reviews?.[key]).filter(Boolean);
+    const rs=post.reviewsEnabled===false?[]:people.filter(q=>q.id!==p.id).map(q=>q.data.reviews?.[key]).filter(Boolean);
     const avg=K.map((_,i)=>rs.length?rs.reduce((s,r)=>s+Number(r.s[i]),0)/rs.length:0);
     const total=rs.reduce((s,r)=>s+r.s.reduce((a,b)=>a+Number(b),0)/4,0);
     return {...post,uid:p.id,key,rs,avg,score:(total+9)/(rs.length+3)};
@@ -99,7 +101,8 @@ async function setVideoSource(video,path){
 
 function card(x){
   const author=names[x.uid]?.name||'An editor';
-  const a=el('article',{},el('h2',{textContent:x.title}),el('p',{className:'soft',textContent:author+', made in '+x.sw+'. '+x.rs.length+' review'+(x.rs.length===1?'':'s')}));
+  const reviewStatus=x.reviewsEnabled===false?' · Just sharing — reviews are off':' · '+x.rs.length+' review'+(x.rs.length===1?'':'s');
+  const a=el('article',{},el('h2',{textContent:x.title}),el('p',{className:'soft',textContent:author+', made in '+x.sw+reviewStatus}));
   if(x.asset){const video=el('video',{controls:true,preload:'metadata',playsInline:true});a.append(video);setVideoSource(video,x.asset)}
   if(String(x.link||'').startsWith('https://'))a.append(el('p',{},el('a',{href:x.link,target:'_blank',rel:'noopener noreferrer',textContent:'Watch the edit link'})));
   a.append(el('p',{className:'notes',textContent:x.notes}));
@@ -107,7 +110,7 @@ function card(x){
     K.forEach((k,i)=>{const dot=el('i');dot.style.left=(x.avg[i]-1)*25+'%';a.append(el('div',{className:'track'},k,el('div',{className:'bar'},dot),x.avg[i].toFixed(1)))});
     x.rs.forEach(r=>a.append(el('p',{className:'notes soft',textContent:'“'+r.note+'”'})));
   }
-  if(me&&x.uid!==me){
+  if(me&&x.uid!==me&&x.reviewsEnabled!==false){
     const old=mine().reviews?.[x.key];
     const sels=K.map((k,i)=>{const s=el('select',{},...[1,2,3,4,5].map(n=>el('option',{textContent:n})));s.value=old?.s[i]||3;return s});
     const note=el('textarea',{rows:2,maxLength:500,value:old?.note||'',placeholder:'One thing that works and one to try next'});
@@ -126,11 +129,12 @@ function card(x){
 
 function render(){
   const all=collect();
-  all.sort(tab==='Top craft'?(a,b)=>b.score-a.score:tab==='Newest'?(a,b)=>b.at-a.at:(a,b)=>a.rs.length-b.rs.length||a.at-b.at);
+  const visible=tab==='Newest'?all:all.filter(x=>x.reviewsEnabled!==false);
+  visible.sort(tab==='Top craft'?(a,b)=>b.score-a.score:tab==='Newest'?(a,b)=>b.at-a.at:(a,b)=>a.rs.length-b.rs.length||a.at-b.at);
   $('tabs').replaceChildren(...['Needs feedback','Top craft','Newest'].map(t=>el('button',{textContent:t,className:t===tab?'on':'',onclick:()=>{tab=t;shown=10;render()}})));
-  $('feed').replaceChildren(...all.slice(0,shown).map(card));
-  if(!all.length)$('feed').append(el('p',{textContent:'No edits yet. Post the first one.'}));
-  if(all.length>shown)$('feed').append(el('button',{textContent:'Show 10 more',onclick:()=>{shown+=10;render()}}));
+  $('feed').replaceChildren(...visible.slice(0,shown).map(card));
+  if(!visible.length)$('feed').append(el('p',{textContent:tab==='Newest'?'No edits yet. Post the first one.':'No edits accepting reviews yet.'}));
+  if(visible.length>shown)$('feed').append(el('button',{textContent:'Show 10 more',onclick:()=>{shown+=10;render()}}));
 }
 
 async function loadPeople(){
@@ -232,9 +236,10 @@ $('post').onclick=async()=>{
   let uploadedPath='';
   try{
     if(f)uploadedPath=await uploadVideo(f);
-    d.posts=[...(d.posts||[]),{id:Date.now().toString(36),title,sw:$('sw').value,link,asset:uploadedPath,notes,at:Date.now()}];
+    d.posts=[...(d.posts||[]),{id:Date.now().toString(36),title,sw:$('sw').value,link,asset:uploadedPath,notes,reviewsEnabled:$('reviewOpt').checked,at:Date.now()}];
     await save(d);
     ['title','link','notes','file'].forEach(i=>$(i).value='');
+    $('reviewOpt').checked=true;
     $('compose').open=false;say('Posted successfully.');
   }catch(error){
     console.error('Post failed:',error);
