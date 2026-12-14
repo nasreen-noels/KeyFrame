@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Keyframe, a feed for editors</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eceef7;--card:#fff;--ink:#181a33;--soft:#565a7d;--acc:#4b39e8;--on:#fff;--line:#cfd2e6;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#15162a;--card:#20223b;--ink:#eef0ff;--soft:#a9acd0;--acc:#a79bff;--on:#15162a;--line:#383b60;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#15162a;--card:#20223b;--ink:#eef0ff;--soft:#a9acd0;--acc:#a79bff;--on:#15162a;--line:#383b60;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:24px 16px}
+h1{font-size:3rem;font-weight:800;margin:0;letter-spacing:-.03em}h2{font-size:1.3rem;margin:0}
+p{margin:6px 0}.soft{color:var(--soft);font-size:.9rem}
+article,details,.panel{background:var(--card);border-radius:14px;padding:16px;margin:14px 0}
+summary{cursor:pointer;font-weight:600}
+input,select,textarea{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;margin:4px 0}
+button{font:inherit;font-weight:600;border:1px solid var(--line);background:none;color:var(--ink);border-radius:99px;padding:7px 14px;cursor:pointer}
+button.on,button.go{background:var(--acc);border-color:var(--acc);color:var(--on)}button:disabled{opacity:.55;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:20px}
+video{width:100%;max-height:70vh;border-radius:8px;background:#000}a{color:var(--acc)}
+.track{display:grid;grid-template-columns:90px 1fr 28px;gap:8px;align-items:center;font-size:.85rem}
+.bar{height:8px;background:var(--line);position:relative}.bar i{position:absolute;top:-2px;width:12px;height:12px;background:var(--acc);transform:translateX(-50%) rotate(45deg)}
+.notes{white-space:pre-wrap;overflow-wrap:anywhere}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1}
+</style></head><body><main>
+<h1>Keyframe</h1>
+<p>Edits ranked by craft. No view counts, likes, streaks or endless scroll.</p>
+<details><summary>How ranking works</summary><p class="soft">Other editors score timing, motion, color and originality from 1 to 5. The craft score is the average, pulled toward 3 until several people have reviewed. “Needs feedback” shows the least-reviewed edits first. Posting is limited to one edit a day, and every post needs a breakdown.</p></details>
+<section class="panel" id="authpanel">
+  <h2>Sign in to Keyframe</h2>
+  <p class="soft">Use your Keyframe account to post edits and review other editors.</p>
+  <input id="displayName" maxlength="40" placeholder="Display name (for new accounts only)" aria-label="Display name">
+  <input id="email" type="email" autocomplete="email" placeholder="Email address" aria-label="Email address">
+  <input id="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
+  <div class="row"><button class="go" id="signin">Sign in</button><button id="signup">Create account</button></div>
+  <p class="soft" id="authmsg" role="status"></p>
+</section>
+<section class="panel" id="signedin" hidden>
+  <div class="row"><p id="whoami" class="soft">Signed in</p><button id="signout">Sign out</button></div>
+</section>
+<details id="compose"><summary>Post an edit</summary>
+<input id="title" maxlength="80" placeholder="Title" aria-label="Title">
+<select id="sw" aria-label="Software"><option>Video Star</option><option>After Effects</option><option>Alight Motion</option><option>Other</option></select>
+<input id="link" type="url" placeholder="Optional link to the edit (https://…)" aria-label="Link">
+<label class="soft" id="filewrap">Optional video upload (MP4/WebM, under 30 MB)<input id="file" type="file" accept="video/mp4,video/webm"></label>
+<p class="soft">You can submit a link, a video, or both.</p>
+<textarea id="notes" rows="4" maxlength="1500" placeholder="Breakdown: what did you do, what was hard, what do you want feedback on? (80 characters or more)" aria-label="Breakdown"></textarea>
+<button class="go" id="post">Post edit</button></details>
+<p id="msg" role="status">Connect your Supabase project to load Keyframe.</p>
+<nav id="tabs"></nav><div id="feed"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/tus-js-client@4/dist/tus.min.js"></script>
+<script>
+// 1) Replace these values with your Supabase Project URL and publishable key.
+// Never put a secret/service_role key in this file.
+const SUPABASE_URL = 'PASTE_YOUR_SUPABASE_PROJECT_URL_HERE';
+const SUPABASE_PUBLISHABLE_KEY = 'PASTE_YOUR_SUPABASE_PUBLISHABLE_KEY_HERE';
+// Must exactly match the bucket ID in Supabase Storage.
+const BUCKET_NAME = 'keyframe-videos';
+const MAX_FILE_SIZE = 30 * 1024 * 1024;
+
+const $=id=>document.getElementById(id), K=['Timing','Motion','Color','Originality'];
+const el=(t,props={},...kids)=>{const n=Object.assign(document.createElement(t),props);n.append(...kids);return n};
+const say=t=>$('msg').textContent=t;
+let supabaseClient,me=null,currentUser=null,people=[],names={},tab='Needs feedback',shown=10,feedChannel=null;
+const mine=()=>structuredClone(people.find(p=>p.id===me)?.data||{posts:[],reviews:{}});
+const save=async d=>{
+  const {error}=await supabaseClient.from('people').upsert({id:me,data:d,updated_at:new Date().toISOString()},{onConflict:'id'});
+  if(error)throw error;
+  await loadPeople();
+};
+
+function collect(){
+  return people.flatMap(p=>(p.data.posts||[]).map(post=>{
+    const key=p.id+':'+post.id;
+    const rs=people.filter(q=>q.id!==p.id).map(q=>q.data.reviews?.[key]).filter(Boolean);
+    const avg=K.map((_,i)=>rs.length?rs.reduce((s,r)=>s+Number(r.s[i]),0)/rs.length:0);
+    const total=rs.reduce((s,r)=>s+r.s.reduce((a,b)=>a+Number(b),0)/4,0);
+    return {...post,uid:p.id,key,rs,avg,score:(total+9)/(rs.length+3)};
+  }));
+}
+
+async function setVideoSource(video,path){
+  try{
+    // Legacy Claude-hosted asset IDs cannot be fetched from Supabase Storage.
+    if(/^[a-f0-9]{32}$/i.test(path)){
+      video.src='/_blob/'+path;
+      return;
+    }
+    const {data,error}=await supabaseClient.storage.from(BUCKET_NAME).createSignedUrl(path,3600);
+    if(error)throw error;
+    video.src=data.signedUrl;
+  }catch(error){
+    console.error('Could not create video playback URL:',error);
+    video.replaceWith(el('p',{className:'soft',textContent:'This video is temporarily unavailable. Please sign in again or ask the editor to check the upload.'}));
+  }
+}
+
+function card(x){
+  const author=names[x.uid]?.name||'An editor';
+  const a=el('article',{},el('h2',{textContent:x.title}),el('p',{className:'soft',textContent:author+', made in '+x.sw+'. '+x.rs.length+' review'+(x.rs.length===1?'':'s')}));
+  if(x.asset){const video=el('video',{controls:true,preload:'metadata',playsInline:true});a.append(video);setVideoSource(video,x.asset)}
+  if(String(x.link||'').startsWith('https://'))a.append(el('p',{},el('a',{href:x.link,target:'_blank',rel:'noopener noreferrer',textContent:'Watch the edit link'})));
+  a.append(el('p',{className:'notes',textContent:x.notes}));
+  if(x.rs.length){
+    K.forEach((k,i)=>{const dot=el('i');dot.style.left=(x.avg[i]-1)*25+'%';a.append(el('div',{className:'track'},k,el('div',{className:'bar'},dot),x.avg[i].toFixed(1)))});
+    x.rs.forEach(r=>a.append(el('p',{className:'notes soft',textContent:'“'+r.note+'”'})));
+  }
+  if(me&&x.uid!==me){
+    const old=mine().reviews?.[x.key];
+    const sels=K.map((k,i)=>{const s=el('select',{},...[1,2,3,4,5].map(n=>el('option',{textContent:n})));s.value=old?.s[i]||3;return s});
+    const note=el('textarea',{rows:2,maxLength:500,value:old?.note||'',placeholder:'One thing that works and one to try next'});
+    const go=el('button',{className:'go',textContent:old?'Update review':'Send review'});
+    go.onclick=async()=>{
+      if(note.value.trim().length<30)return go.textContent='Write at least 30 characters, then send';
+      const d=mine();d.reviews={...d.reviews,[x.key]:{s:sels.map(s=>+s.value),note:note.value.trim()}};
+      go.disabled=true;
+      try{await save(d);go.textContent='Review saved'}catch(error){console.error(error);go.textContent='Couldn’t save. Try again'}
+      go.disabled=false;
+    };
+    a.append(el('details',{},el('summary',{textContent:'Review this edit'}),...sels.map((s,i)=>el('label',{},K[i],s)),note,go));
+  }
+  return a;
+}
+
+function render(){
+  const all=collect();
+  all.sort(tab==='Top craft'?(a,b)=>b.score-a.score:tab==='Newest'?(a,b)=>b.at-a.at:(a,b)=>a.rs.length-b.rs.length||a.at-b.at);
+  $('tabs').replaceChildren(...['Needs feedback','Top craft','Newest'].map(t=>el('button',{textContent:t,className:t===tab?'on':'',onclick:()=>{tab=t;shown=10;render()}})));
+  $('feed').replaceChildren(...all.slice(0,shown).map(card));
+  if(!all.length)$('feed').append(el('p',{textContent:'No edits yet. Post the first one.'}));
+  if(all.length>shown)$('feed').append(el('button',{textContent:'Show 10 more',onclick:()=>{shown+=10;render()}}));
+}
+
+async function loadPeople(){
+  const {data,error}=await supabaseClient.from('people').select('id,data');
+  if(error)throw error;
+  people=data||[];
+  names={};
+  for(const p of people)names[p.id]={name:p.data?.displayName||'An editor'};
+  render();
+}
+
+async function ensurePerson(user){
+  const {data,error}=await supabaseClient.from('people').select('id').eq('id',user.id).maybeSingle();
+  if(error)throw error;
+  if(!data){
+    const displayName=user.user_metadata?.display_name||user.email?.split('@')[0]||'An editor';
+    const {error:insertError}=await supabaseClient.from('people').insert({id:user.id,data:{posts:[],reviews:{},displayName}});
+    if(insertError)throw insertError;
+  }
+}
+
+async function handleSession(session){
+  const nextUser=session?.user||null;
+  const nextId=nextUser?.id||null;
+  if(nextId===me&&nextId){$('authpanel').hidden=true;return}
+  if(feedChannel){await supabaseClient.removeChannel(feedChannel);feedChannel=null}
+  currentUser=nextUser;me=nextId;
+  $('authpanel').hidden=!!me;
+  $('signedin').hidden=!me;
+  if(!me){people=[];names={};$('feed').replaceChildren();$('tabs').replaceChildren();say('Sign in to view the Keyframe community feed.');return}
+  $('whoami').textContent='Signed in as '+(currentUser.email||'Keyframe editor');
+  try{
+    await ensurePerson(currentUser);
+    await loadPeople();
+    feedChannel=supabaseClient.channel('keyframe-people-feed').on('postgres_changes',{event:'*',schema:'public',table:'people'},()=>loadPeople().catch(console.error)).subscribe();
+    say('Signed in. You can post and review edits.');
+  }catch(error){console.error(error);say('Could not load Keyframe data: '+error.message)}
+}
+
+$('signup').onclick=async()=>{
+  const email=$('email').value.trim(),password=$('password').value,displayName=$('displayName').value.trim();
+  if(!email||!password)return $('authmsg').textContent='Enter your email and password.';
+  $('signup').disabled=true;
+  try{
+    const {data,error}=await supabaseClient.auth.signUp({email,password,options:{data:{display_name:displayName||email.split('@')[0]}}});
+    if(error)throw error;
+    if(data.session){await handleSession(data.session);$('authmsg').textContent='Account created.'}
+    else $('authmsg').textContent='Check your email to confirm your account, then sign in.';
+  }catch(error){$('authmsg').textContent=error.message}
+  $('signup').disabled=false;
+};
+$('signin').onclick=async()=>{
+  const email=$('email').value.trim(),password=$('password').value;
+  if(!email||!password)return $('authmsg').textContent='Enter your email and password.';
+  $('signin').disabled=true;
+  try{const {data,error}=await supabaseClient.auth.signInWithPassword({email,password});if(error)throw error;await handleSession(data.session);$('authmsg').textContent=''}
+  catch(error){$('authmsg').textContent=error.message}
+  $('signin').disabled=false;
+};
+$('signout').onclick=async()=>{const {error}=await supabaseClient.auth.signOut();if(error)say('Could not sign out: '+error.message)};
+
+async function uploadVideo(file){
+  const {data:{session},error:sessionError}=await supabaseClient.auth.getSession();
+  if(sessionError)throw sessionError;
+  if(!session)throw new Error('Your session expired. Sign in again.');
+  const safeName=file.name.toLowerCase().replace(/[^a-z0-9._-]+/g,'-').slice(-100)||'edit-video';
+  const path=me+'/'+Date.now()+'-'+crypto.randomUUID()+'-'+safeName;
+  const projectUrl=new URL(SUPABASE_URL);
+  const storageOrigin=projectUrl.hostname.endsWith('.supabase.co')
+    ? projectUrl.protocol+'//'+projectUrl.hostname.replace(/\.supabase\.co$/,'.storage.supabase.co')
+    : projectUrl.origin;
+  const endpoint=storageOrigin+'/storage/v1/upload/resumable';
+  return new Promise((resolve,reject)=>{
+    const upload=new tus.Upload(file,{
+      endpoint,
+      retryDelays:[0,3000,5000,10000,20000],
+      headers:{authorization:'Bearer '+session.access_token,apikey:SUPABASE_PUBLISHABLE_KEY},
+      uploadDataDuringCreation:true,
+      removeFingerprintOnSuccess:true,
+      chunkSize:6*1024*1024,
+      metadata:{bucketName:BUCKET_NAME,objectName:path,contentType:file.type,cacheControl:'3600'},
+      onError:error=>reject(error),
+      onProgress:(uploaded,total)=>say('Uploading video… '+Math.round(uploaded/total*100)+'%'),
+      onSuccess:()=>resolve(path)
+    });
+    upload.start();
+  });
+}
+
+$('post').onclick=async()=>{
+  if(!me)return say('Sign in to post an edit.');
+  const title=$('title').value.trim(),notes=$('notes').value.trim(),link=$('link').value.trim(),f=$('file').files[0];
+  if(!title||notes.length<80)return say('Add a title and a breakdown of 80 characters or more.');
+  if(!f&&!link)return say('Add an HTTPS link or upload a video.');
+  if(link){try{const parsed=new URL(link);if(parsed.protocol!=='https:')throw new Error()}catch{return say('Enter a valid HTTPS link, or clear the link field and upload a video.') }}
+  if(f&&(!['video/mp4','video/webm'].includes(f.type)||f.size>MAX_FILE_SIZE))return say('Choose an MP4 or WebM video under 30 MB.');
+  const d=mine();
+  if((d.posts||[]).some(p=>Date.now()-p.at<864e5))return say('You’ve posted in the last 24 hours. Review someone else’s edit in the meantime.');
+  $('post').disabled=true;
+  let uploadedPath='';
+  try{
+    if(f)uploadedPath=await uploadVideo(f);
+    d.posts=[...(d.posts||[]),{id:Date.now().toString(36),title,sw:$('sw').value,link,asset:uploadedPath,notes,at:Date.now()}];
+    await save(d);
+    ['title','link','notes','file'].forEach(i=>$(i).value='');
+    $('compose').open=false;say('Posted successfully.');
+  }catch(error){
+    console.error('Post failed:',error);
+    if(uploadedPath){const {error:removeError}=await supabaseClient.storage.from(BUCKET_NAME).remove([uploadedPath]);if(removeError)console.error('Could not remove orphaned upload:',removeError)}
+    say('Couldn’t post: '+(error.message||'Check your Supabase setup and try again.'));
+  }
+  $('post').disabled=false;
+};
+
+(async()=>{
+  if(!window.supabase||!window.tus)return say('Could not load the Supabase libraries. Check your internet connection.');
+  if(SUPABASE_URL.includes('PASTE_')||SUPABASE_PUBLISHABLE_KEY.includes('PASTE_'))return say('Add your Supabase Project URL and publishable key in the configuration section of this HTML file.');
+  try{
+    supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+    supabaseClient.auth.onAuthStateChange((_event,session)=>{setTimeout(()=>handleSession(session),0)});
+    const {data,error}=await supabaseClient.auth.getSession();
+    if(error)throw error;
+    await handleSession(data.session);
+  }catch(error){console.error(error);say('Supabase connection error: '+error.message)}
+})();
+</script></body></html>
